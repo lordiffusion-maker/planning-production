@@ -139,6 +139,13 @@
     padding:1px 7px 1px 4px; border-radius:9px; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
     min-width:0; flex:0 1 auto;
   }
+  .machine-chip{
+    display:inline-flex; align-items:center; gap:3px; font-size:9.5px; font-weight:bold;
+    padding:0 6px; border-radius:4px; background:#fff; color:#333; border:1.5px solid #888; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto;
+  }
+  .task-card .machines-row{ display:flex; gap:3px; flex-wrap:wrap; margin-top:3px; }
+  table.planning.compact .machine-chip{ font-size:8.5px; padding:0 4px; }
   .status-dots{ display:flex; gap:6px; flex:none; }
   .status-dot{
     width:17px; height:17px; border-radius:50%; border:2px solid #d5d9de; cursor:pointer; background:#fff;
@@ -400,6 +407,7 @@
       <button class="tab-btn active" id="tabBtnPlanning" onclick="switchTab('planning')">📅 Planning</button>
       <button class="tab-btn" id="tabBtnTypes" onclick="switchTab('types')">🏷️ Types de tâches</button>
       <button class="tab-btn" id="tabBtnPersonnes" onclick="switchTab('personnes')">👥 Personnes</button>
+      <button class="tab-btn" id="tabBtnMachines" onclick="switchTab('machines')">🖨️ Machines</button>
       <button class="tab-btn" id="tabBtnApprov" onclick="switchTab('approv')">📦 Approvisionnements</button>
       <button class="tab-btn" id="tabBtnTodo" onclick="switchTab('todo')">✅ To-do list</button>
     </nav>
@@ -452,6 +460,10 @@
       <label style="margin-left:10px;">Personne :</label>
       <select id="boardPersonFilter" onchange="renderBoard()">
         <option value="">Toutes les personnes</option>
+      </select>
+      <label style="margin-left:10px;">Machine :</label>
+      <select id="boardMachineFilter" onchange="renderBoard()">
+        <option value="">Toutes les machines</option>
       </select>
       <label style="margin-left:10px;">Type :</label>
       <select id="boardTypeFilter" onchange="renderBoard()">
@@ -554,6 +566,30 @@
         <div class="status-note" id="personFormMsg"></div>
       </div>
       <div class="catalog-list" id="personnesList"><div class="catalog-row" style="color:#999; font-style:italic;">Chargement…</div></div>
+    </div>
+  </div>
+
+  <!-- ================= MACHINES TAB ================= -->
+  <div class="view" id="view-machines">
+    <div class="section-title"><span class="accent-dot"></span> Machines</div>
+    <p style="color:var(--ink-soft); font-size:12.5px; margin-top:-6px;">Ces machines peuvent être attribuées à une tâche (champ « Machines » de la tâche), avec leur couleur.</p>
+    <div class="catalog-wrap">
+      <div class="catalog-form">
+        <h3 id="machineFormTitle">Ajouter une machine</h3>
+        <input type="hidden" id="machineId">
+        <div class="field"><label>Nom</label><input type="text" id="machineNom" placeholder="Ex. Presse numérique"></div>
+        <div class="field">
+          <label>Couleur</label>
+          <input type="color" id="machineCouleur" value="#3d6fa8">
+          <div class="color-presets" id="machineColorPresets"></div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button onclick="saveMachine()">💾 Enregistrer</button>
+          <button class="ghost" id="machineCancelBtn" style="display:none;" onclick="resetMachineForm()">Annuler</button>
+        </div>
+        <div class="status-note" id="machineFormMsg"></div>
+      </div>
+      <div class="catalog-list" id="machinesList"><div class="catalog-row" style="color:#999; font-style:italic;">Chargement…</div></div>
     </div>
   </div>
 
@@ -721,6 +757,11 @@
     </div>
 
     <div class="field">
+      <label>Machines (plusieurs possibles)</label>
+      <div id="taskMachineChips" class="chip-picker"></div>
+    </div>
+
+    <div class="field">
       <label>Semaine</label>
       <div style="display:flex; align-items:center; gap:8px;">
         <button type="button" class="ghost small" onclick="shiftTaskModalWeek(-1)">◀</button>
@@ -822,6 +863,7 @@ const FICHES_COLLECTION = "fiches_travail";
 const TASKS_COLLECTION = "planning_taches";
 const TYPES_COLLECTION = "planning_types_taches";
 const PERSONNES_COLLECTION = "planning_personnes";
+const MACHINES_COLLECTION = "planning_machines";
 const APPROV_COLLECTION = "planning_approvisionnements";
 const TODO_COLLECTION = "planning_todo";
 const INFO_COLLECTION = "planning_bandeau";
@@ -878,6 +920,7 @@ let fichesCache = [];
 let tasksCache = [];
 let typesCache = [];
 let personnesCache = [];
+let machinesCache = [];
 let approvCache = [];
 let todoCache = [];
 let approvUrgentInput = false;
@@ -962,16 +1005,18 @@ async function exportPlanningJSON(){
   const db = getFirebaseDb();
   if(!db){ alert("❌ Impossible de se connecter à Firebase."); return; }
   try{
-    const [tasksSnap, typesSnap, personnesSnap] = await Promise.all([
+    const [tasksSnap, typesSnap, personnesSnap, machinesSnap] = await Promise.all([
       db.collection(TASKS_COLLECTION).get(),
       db.collection(TYPES_COLLECTION).get(),
-      db.collection(PERSONNES_COLLECTION).get()
+      db.collection(PERSONNES_COLLECTION).get(),
+      db.collection(MACHINES_COLLECTION).get()
     ]);
     const payload = {
       _exportedAt: new Date().toISOString(),
       taches: tasksSnap.docs.map(d => ({ id: d.id, ...d.data() })),
       types: typesSnap.docs.map(d => ({ id: d.id, ...d.data() })),
-      personnes: personnesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      personnes: personnesSnap.docs.map(d => ({ id: d.id, ...d.data() })),
+      machines: machinesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1012,7 +1057,8 @@ async function handleImportPlanningJSONFile(evt){
   const taches = Array.isArray(payload.taches) ? payload.taches : [];
   const types = Array.isArray(payload.types) ? payload.types : [];
   const personnes = Array.isArray(payload.personnes) ? payload.personnes : [];
-  const total = taches.length + types.length + personnes.length;
+  const machines = Array.isArray(payload.machines) ? payload.machines : [];
+  const total = taches.length + types.length + personnes.length + machines.length;
   if(total === 0){ alert("⚠️ Ce fichier ne contient aucune donnée de planning reconnaissable."); return; }
 
   const proceed = confirm(
@@ -1041,12 +1087,15 @@ async function handleImportPlanningJSONFile(evt){
   await importAll(taches, TASKS_COLLECTION);
   await importAll(types, TYPES_COLLECTION);
   await importAll(personnes, PERSONNES_COLLECTION);
+  await importAll(machines, MACHINES_COLLECTION);
 
   alert("📥 Import terminé : " + ok + " réussie(s), " + ko + " en erreur.");
   await loadTypes();
   await loadPersonnes();
+  await loadMachines();
   renderTypesList();
   renderPersonnesList();
+  renderMachinesList();
   renderBoard();
 }
 
@@ -1112,6 +1161,51 @@ async function loadPersonnes(){
 
 function findType(id){ return typesCache.find(t => t.id === id); }
 function findPerson(id){ return personnesCache.find(p => p.id === id); }
+function findMachine(id){ return machinesCache.find(m => m.id === id); }
+async function loadMachines(){
+  const db = getFirebaseDb();
+  if(!db) return;
+  try{
+    const snap = await db.collection(MACHINES_COLLECTION).get();
+    machinesCache = [];
+    snap.forEach(doc => machinesCache.push({ id: doc.id, ...doc.data() }));
+    machinesCache.sort((a,b) => (a.nom||'').localeCompare(b.nom||''));
+  }catch(e){ console.error('Erreur chargement machines:', e); }
+  populateBoardMachineFilter();
+}
+function populateBoardMachineFilter(){
+  const sel = document.getElementById('boardMachineFilter');
+  if(!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Toutes les machines</option>';
+  machinesCache.forEach(m => { const o = document.createElement('option'); o.value = m.id; o.textContent = m.nom; sel.appendChild(o); });
+  if(prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+}
+function taskMachineIds(t){ return Array.isArray(t.machineIds) ? t.machineIds : []; }
+let selectedMachineIds = [];
+function populateMachineChips(preSelectedIds){
+  selectedMachineIds = (preSelectedIds || []).slice();
+  const wrap = document.getElementById('taskMachineChips');
+  wrap.innerHTML = '';
+  if(machinesCache.length === 0){
+    wrap.innerHTML = '<span style="font-size:11.5px; color:var(--ink-soft); font-style:italic;">Aucune machine — ajoutez-en dans l\u2019onglet « Machines ».</span>';
+    return;
+  }
+  for(const m of machinesCache){
+    const on = selectedMachineIds.includes(m.id);
+    const chip = document.createElement('label');
+    chip.className = 'chip-option' + (on ? ' selected' : '');
+    if(on) chip.style.background = m.couleur;
+    chip.innerHTML = '<span class="dot" style="background:' + (on ? '#fff' : m.couleur) + ';"></span>🖨️ ' + escapeHtml(m.nom);
+    chip.onclick = (e) => {
+      e.preventDefault();
+      const i = selectedMachineIds.indexOf(m.id);
+      if(i === -1) selectedMachineIds.push(m.id); else selectedMachineIds.splice(i, 1);
+      populateMachineChips(selectedMachineIds);
+    };
+    wrap.appendChild(chip);
+  }
+}
 
 // ---- dossier select (task modal) ----
 function populateDossierSelect(){
@@ -1392,7 +1486,9 @@ function renderBoard(){
       td.dataset.day = day;
       td.dataset.hour = h;
 
+      const machineFilter = (document.getElementById('boardMachineFilter') || {}).value || '';
       const matchesPerson = (t) => {
+        if(machineFilter && !taskMachineIds(t).includes(machineFilter)) return false;
         if(typeFilter && t.typeTacheId !== typeFilter) return false;
         if(dossierFilter && t.reference !== dossierFilter) return false;
         if(dossierSearch && !refWithClient(t.reference || '').toLowerCase().includes(dossierSearch)) return false;
@@ -1494,6 +1590,10 @@ function buildTaskCard(t){
       '</span>'
     : '<span></span>';
 
+  const machines = taskMachineIds(t).map(id => findMachine(id)).filter(Boolean);
+  const machinesHtml = machines.length
+    ? '<div class="machines-row">' + machines.map(m => '<span class="machine-chip" style="border-color:' + m.couleur + ';" title="Machine">🖨️ ' + escapeHtml(m.nom) + '</span>').join('') + '</div>'
+    : '';
   const noteHtml = (t.description && t.description.trim())
     ? '<span class="note-icon note-alert" title="⚠️ Commentaire sur cette tâche">⚠️<span class="note-tooltip">' + escapeHtml(t.description) + '</span></span>'
     : '';
@@ -1509,6 +1609,7 @@ function buildTaskCard(t){
     '<span class="type-dot" style="background:' + typeColor + ';"></span>' +
     '<span class="type-name' + (t.statut === 'termine' ? ' done' : '') + '" title="' + escapeHtml(typeName) + '">' + escapeHtml(typeName) + '</span>' + noteHtml + recurHtml + durationHtml + '</div>' +
     (t.reference ? '<div class="ref">' + escapeHtml(refWithClient(t.reference)) + '</div>' : '') +
+    machinesHtml +
     '<div class="meta">' + peopleHtml +
     '<span class="status-dots">' + dotsHtml + '</span>' +
     '</div>';
@@ -1871,6 +1972,7 @@ function addExtraTaskRow(init){
     '<button type="button" class="ghost small x-copy" title="Copier cette ligne">⧉</button>' +
     '<button type="button" class="ghost small x-del" title="Retirer">✕</button></div>' +
     '<div class="x-line"><span class="x-lbl">Personnes</span><span class="x-persons chip-picker"></span></div>' +
+    '<div class="x-line"><span class="x-lbl">Machines</span><span class="x-machines chip-picker"></span></div>' +
     '<div class="x-line"><span class="x-lbl">Jours</span><span class="x-days chip-picker"></span>' +
     '<select class="x-week"><option value="0">Cette semaine</option><option value="1">Semaine +1</option><option value="2">Semaine +2</option><option value="3">Semaine +3</option></select></div>';
   const typeSel = row.querySelector('.x-type');
@@ -1887,6 +1989,18 @@ function addExtraTaskRow(init){
     paint();
     c.onclick = () => { c.classList.toggle('on'); paint(); };
     pWrap.appendChild(c);
+  });
+  const mWrap = row.querySelector('.x-machines');
+  const mSel = init.machineIds || [];
+  if(!machinesCache.length) mWrap.textContent = 'Aucune machine';
+  machinesCache.forEach(m => {
+    const c = document.createElement('span');
+    c.className = 'mini-chip'; c.dataset.mid = m.id;
+    const paint = () => { c.style.background = c.classList.contains('on') ? m.couleur : ''; c.textContent = '🖨️ ' + m.nom; };
+    if(mSel.includes(m.id)) c.classList.add('on');
+    paint();
+    c.onclick = () => { c.classList.toggle('on'); paint(); };
+    mWrap.appendChild(c);
   });
   makeDayChips(row.querySelector('.x-days'), init.days || [document.getElementById('taskJour').value]);
   const debSel = row.querySelector('.x-debut'), finSel = row.querySelector('.x-fin');
@@ -1907,6 +2021,7 @@ function snapshotExtraRow(row){
   return {
     type: row.querySelector('.x-type').value, libre: row.querySelector('.x-libre').value,
     personIds: [...row.querySelectorAll('.x-persons .mini-chip.on')].map(c => c.dataset.pid),
+    machineIds: [...row.querySelectorAll('.x-machines .mini-chip.on')].map(c => c.dataset.mid),
     days: [...row.querySelectorAll('.x-days .mini-chip.on')].map(c => c.dataset.day),
     debut: row.querySelector('.x-debut').value, fin: row.querySelector('.x-fin').value,
     week: row.querySelector('.x-week').value
@@ -1917,7 +2032,7 @@ function readExtraTasks(){
   for(const row of document.querySelectorAll('#taskExtraList .extra-task-row')){
     const r = snapshotExtraRow(row);
     const debut = Number(r.debut), fin = Number(r.fin);
-    if(!r.type && !r.personIds.length) continue; // ligne vide ignorée
+    if(!r.type && !r.personIds.length && !r.machineIds.length) continue; // ligne vide ignorée
     if(!r.type || (r.type === '__libre__' && !r.libre.trim())) return { error:'⚠️ Une tâche supplémentaire n’a pas de type (ou de nom libre).' };
     if(fin <= debut) return { error:'⚠️ Une tâche supplémentaire a une heure de fin avant son début.' };
     if(!r.days.length) return { error:'⚠️ Une tâche supplémentaire n’a aucun jour coché.' };
@@ -1927,6 +2042,7 @@ function readExtraTasks(){
         typeTacheId: r.type === '__libre__' ? '' : r.type,
         titreLibre: r.type === '__libre__' ? r.libre.trim() : '',
         personneIds: r.personIds,
+        machineIds: r.machineIds,
         jour: day, heure: debut, heureFin: fin,
         _off: Number(r.week) || 0
       });
@@ -1987,6 +2103,7 @@ function openTaskModal(task, presetDay, presetHour){
     document.getElementById('taskStatut').value = task.statut || 'a_faire';
     const preSelected = Array.isArray(task.personneIds) ? task.personneIds : (task.personneId ? [task.personneId] : []);
     populatePersonChips(preSelected);
+    populateMachineChips(taskMachineIds(task));
     taskUrgent = !!task.urgent;
     document.getElementById('taskUrgentBtn').classList.toggle('is-urgent', taskUrgent);
     document.getElementById('taskUrgentBtn').textContent = taskUrgent ? '🚨 Urgent — cliquer pour retirer' : '🚨 Marquer comme urgent';
@@ -2009,6 +2126,7 @@ function openTaskModal(task, presetDay, presetHour){
     document.getElementById('taskHeureFin').value = Number(document.getElementById('taskHeure').value) + 1;
     document.getElementById('taskStatut').value = 'a_faire';
     populatePersonChips([]);
+    populateMachineChips([]);
     refreshMoreDays();
     taskUrgent = false;
     document.getElementById('taskUrgentBtn').classList.remove('is-urgent');
@@ -2065,6 +2183,7 @@ async function saveTask(){
     heureFin: heureFin,
     statut: document.getElementById('taskStatut').value,
     personneIds: selectedPersonIds.slice(),
+    machineIds: selectedMachineIds.slice(),
     urgent: taskUrgent,
     semaine: isoDate(taskModalMonday || currentMonday),
     updatedAt: new Date().toISOString()
@@ -2177,6 +2296,7 @@ async function duplicateTask(){
     heureFin: heureFin > heureDebut ? heureFin : heureDebut + 1,
     statut: 'a_faire', // a duplicate starts fresh rather than inheriting "Terminé"
     personneIds: selectedPersonIds.slice(),
+    machineIds: selectedMachineIds.slice(),
     urgent: taskUrgent,
     semaine: isoDate(taskModalMonday || currentMonday),
     createdAt: new Date().toISOString(),
@@ -2395,6 +2515,82 @@ async function deletePerson(id, nom){
     await db.collection(PERSONNES_COLLECTION).doc(id).delete();
     await loadPersonnes();
     renderPersonnesList();
+    renderBoard();
+  }catch(e){ console.error(e); }
+}
+
+// ============================================================================
+// CATALOG: MACHINES
+// ============================================================================
+function renderMachinesList(){
+  const list = document.getElementById('machinesList');
+  if(!list) return;
+  if(machinesCache.length === 0){
+    list.innerHTML = '<div class="catalog-row" style="color:#999; font-style:italic;">Aucune machine pour l’instant — ajoutez-en une à gauche.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  for(const m of machinesCache){
+    const row = document.createElement('div');
+    row.className = 'catalog-row';
+    row.innerHTML =
+      '<span class="swatch" style="background:' + m.couleur + ';"></span>' +
+      '<span class="name">🖨️ ' + escapeHtml(m.nom) + '</span>' +
+      '<button type="button" class="ghost small" data-action="edit">Modifier</button>' +
+      '<button type="button" class="accent small" data-action="delete">Supprimer</button>';
+    row.querySelector('[data-action="edit"]').onclick = () => editMachine(m);
+    row.querySelector('[data-action="delete"]').onclick = () => deleteMachine(m.id, m.nom);
+    list.appendChild(row);
+  }
+}
+function editMachine(m){
+  document.getElementById('machineFormTitle').textContent = 'Modifier la machine';
+  document.getElementById('machineId').value = m.id;
+  document.getElementById('machineNom').value = m.nom;
+  document.getElementById('machineCouleur').value = m.couleur;
+  document.getElementById('machineCancelBtn').style.display = 'inline-block';
+}
+function resetMachineForm(){
+  document.getElementById('machineFormTitle').textContent = 'Ajouter une machine';
+  document.getElementById('machineId').value = '';
+  document.getElementById('machineNom').value = '';
+  document.getElementById('machineCouleur').value = '#3d6fa8';
+  document.getElementById('machineCancelBtn').style.display = 'none';
+  document.getElementById('machineFormMsg').textContent = '';
+}
+async function saveMachine(){
+  const db = getFirebaseDb();
+  const msgEl = document.getElementById('machineFormMsg');
+  if(!db){ msgEl.textContent = '❌ Firebase non connecté.'; msgEl.className = 'status-note err'; return; }
+  const nom = document.getElementById('machineNom').value.trim();
+  if(!nom){ msgEl.textContent = '⚠️ Le nom est obligatoire.'; msgEl.className = 'status-note err'; return; }
+  const couleur = document.getElementById('machineCouleur').value;
+  const id = document.getElementById('machineId').value;
+  try{
+    if(id){
+      await db.collection(MACHINES_COLLECTION).doc(id).update({ nom, couleur });
+    } else {
+      await db.collection(MACHINES_COLLECTION).add({ nom, couleur, createdAt: new Date().toISOString() });
+    }
+    resetMachineForm();
+    await loadMachines();
+    renderMachinesList();
+    renderBoard();
+  }catch(e){
+    console.error(e);
+    msgEl.textContent = e.code === 'permission-denied'
+      ? '❌ Accès refusé : ajoutez la collection planning_machines dans les règles Firestore.'
+      : '❌ Erreur : ' + e.message;
+    msgEl.className = 'status-note err';
+  }
+}
+async function deleteMachine(id, nom){
+  if(!confirm('Supprimer « ' + nom + ' » ? Les tâches qui l\u2019utilisent resteront simplement sans cette machine.')) return;
+  const db = getFirebaseDb();
+  try{
+    await db.collection(MACHINES_COLLECTION).doc(id).delete();
+    await loadMachines();
+    renderMachinesList();
     renderBoard();
   }catch(e){ console.error(e); }
 }
@@ -2858,6 +3054,7 @@ async function appInit(){
   updateWeekLabel();
   buildColorPresets('typeColorPresets', 'typeCouleur');
   buildColorPresets('personColorPresets', 'personCouleur');
+  buildColorPresets('machineColorPresets', 'machineCouleur');
   document.getElementById('planningTable').classList.toggle('compact', compactView);
   document.getElementById('densityBtn').textContent = compactView ? '🔍 Vue normale' : '🔎 Vue compacte';
 
@@ -2869,7 +3066,7 @@ async function appInit(){
     return;
   }
   subscribeFichesList();
-  await Promise.all([loadTypes(), loadPersonnes()]);
+  await Promise.all([loadTypes(), loadPersonnes(), loadMachines()]);
   subscribeTasksForWeek();
   subscribeApprov();
   subscribeTodo();
@@ -2878,6 +3075,7 @@ async function appInit(){
   renderDossiers();
   renderTypesList();
   renderPersonnesList();
+  renderMachinesList();
 }
 
 // ---- authentication gate ----
