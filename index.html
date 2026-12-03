@@ -90,6 +90,12 @@
   table.planning thead th .dname{ font-weight:bold; font-size:13px; }
   table.planning thead th .ddate{ font-size:11px; color:var(--ink-soft); font-family:'Courier New', monospace; }
   table.planning thead th.today-col{ background:#fdf1ef; }
+  .leave-row{ display:flex; flex-wrap:wrap; gap:3px; margin-bottom:5px; min-height:2px; }
+  .leave-chip{ font-size:10px; font-weight:bold; padding:0 6px; border-radius:9px; border:1.5px solid #16a34a; background:#fff; color:#222; white-space:nowrap; line-height:1.5; }
+  .leave-chip.demande{ border-style:dashed; font-style:italic; }
+  .leave-chip.ferie{ background:#fde8e8; border-color:#ef4444; color:#b91c1c; }
+  table.planning.compact .leave-chip{ font-size:9px; padding:0 4px; }
+  #congesStatus{ font-size:11px; color:#b45309; margin-left:8px; }
   th.hour-col-head{ width:64px; background:#f0f1f3 !important; }
   td.hour-cell{
     background:#f7f8f9; font-size:11.5px; font-weight:bold; color:var(--ink-soft);
@@ -1459,7 +1465,7 @@ function renderBoard(){
     const isToday = isoDate(dateObj) === today;
     const th = document.createElement('th');
     th.className = isToday ? 'today-col' : '';
-    th.innerHTML =
+    th.innerHTML = leaveRowHtml(isoDate(dateObj)) +
       '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
       '<div><div class="dname">' + DAY_LABELS[day] + '</div><div class="ddate">' + frDate(dateObj) + '</div></div>' +
       (isToday ? '<div class="postmark">AUJOURD\'<br>HUI</div>' : '') +
@@ -2603,6 +2609,93 @@ let infoMessages = [];     // tous les messages publiés
 let currentInfo = null;    // message en cours d'édition (null = nouveau)
 let editingInfoId = null;
 
+// ============================================================================
+// CONGÉS : lecture du planning de congés (autre projet Firebase, lecture seule)
+// ============================================================================
+const CONGES_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCdSFmkBrexh4XW98XqWgVBtxA9bDncNkI",
+  authDomain: "planning-conges-4a336.firebaseapp.com",
+  projectId: "planning-conges-4a336",
+  storageBucket: "planning-conges-4a336.firebasestorage.app",
+  messagingSenderId: "207844982776",
+  appId: "1:207844982776:web:3b5c03fc9c1aa2a9b4600d"
+};
+let congesDb = null, congesStarted = false, congesError = '';
+let congesEmployees = [], congesTypes = [], congesAbsences = [];
+const congesTimers = {};
+function normCongesName(s){ return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function getCongesDb(){
+  if(congesDb) return congesDb;
+  try{
+    let app;
+    try{ app = firebase.app('conges'); }catch(e){ app = firebase.initializeApp(CONGES_FIREBASE_CONFIG, 'conges'); }
+    congesDb = app.firestore();
+    try{ congesDb.settings({ experimentalAutoDetectLongPolling: true, merge: true }); }catch(e){}
+  }catch(e){ console.warn('Congés : connexion impossible', e); congesError = 'connexion impossible'; }
+  return congesDb;
+}
+let congesRenderQueued = false;
+function congesChanged(){
+  if(congesRenderQueued) return;
+  congesRenderQueued = true;
+  requestAnimationFrame(() => { congesRenderQueued = false; updateCongesStatus(); try{ renderBoard(); }catch(e){} });
+}
+function listenConges(col, assign){
+  const db = getCongesDb(); if(!db) return;
+  db.collection(col).onSnapshot(snap => {
+    const rows = []; snap.forEach(d => rows.push({ id: d.id, ...d.data() }));
+    assign(rows); congesError = ''; congesChanged();
+  }, err => {
+    console.warn('Congés : erreur écoute ' + col, err);
+    congesError = (err && err.code === 'permission-denied') ? 'accès refusé par les règles Firestore du planning de congés' : (err && err.message) || 'erreur';
+    congesChanged();
+    clearTimeout(congesTimers[col]);
+    congesTimers[col] = setTimeout(() => listenConges(col, assign), 30000);
+  });
+}
+function startConges(){
+  if(congesStarted) return; congesStarted = true;
+  listenConges('employees', rows => congesEmployees = rows);
+  listenConges('absenceTypes', rows => congesTypes = rows);
+  listenConges('absences', rows => congesAbsences = rows);
+}
+function updateCongesStatus(){
+  let el = document.getElementById('congesStatus');
+  if(!el){
+    const wl = document.getElementById('weekLabel'); if(!wl) return;
+    el = document.createElement('span'); el.id = 'congesStatus'; wl.insertAdjacentElement('afterend', el);
+  }
+  el.textContent = congesError ? '⚠️ Congés non lus : ' + congesError : '';
+}
+function congesDisplayName(emp){
+  const key = normCongesName(emp.name);
+  const p = personnesCache.find(x => normCongesName(x.nom) === key)
+         || personnesCache.find(x => { const a = normCongesName(x.nom); return a && key && (a.startsWith(key + ' ') || key.startsWith(a + ' ')); });
+  return p ? p.nom : (emp.name || '?').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+}
+function leaveRowHtml(iso){
+  if(!congesAbsences.length) return '';
+  const typeById = new Map(congesTypes.map(t => [t.id, t]));
+  const empById = new Map(congesEmployees.map(e => [e.id, e]));
+  const chips = []; let ferie = false; const seen = new Set();
+  for(const a of congesAbsences){
+    if(!a.start || !a.end || iso < a.start || iso > a.end) continue;
+    const t = typeById.get(a.typeId), e = empById.get(a.employeeId);
+    if(!t || !e || e.isAdmin) continue;
+    const tn = normCongesName(t.name);
+    if(tn === 'ferie'){ ferie = true; continue; }
+    if(/heure|hs\b/.test(tn)) continue; // heures supp : pas une absence
+    const k = e.id + '|' + t.id; if(seen.has(k)) continue; seen.add(k);
+    const demande = tn.includes('demande');
+    const who = congesDisplayName(e);
+    chips.push('<span class="leave-chip' + (demande ? ' demande' : '') + '" style="border-color:' + escapeHtml(t.color || '#16a34a') + ';" title="' +
+      escapeHtml(who + ' — ' + t.name + (a.start === a.end ? '' : ' (du ' + a.start.split('-').reverse().join('/') + ' au ' + a.end.split('-').reverse().join('/') + ')') + (a.note ? ' — ' + a.note : '')) + '">' +
+      '🏖️ ' + escapeHtml(who) + (demande ? ' ?' : '') + (tn.includes('maladie') ? ' (maladie)' : tn.includes('recup') ? ' (récup)' : '') + '</span>');
+  }
+  if(ferie) chips.unshift('<span class="leave-chip ferie">🎌 Férié</span>');
+  return chips.length ? '<div class="leave-row">' + chips.join('') + '</div>' : '';
+}
+
 let infoStarted = false;
 let infoRetryTimer = null;
 
@@ -3071,6 +3164,7 @@ async function appInit(){
   subscribeApprov();
   subscribeTodo();
   subscribeInfoBanner();
+  startConges();
   renderBoard();
   renderDossiers();
   renderTypesList();
