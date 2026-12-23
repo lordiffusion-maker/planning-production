@@ -1587,7 +1587,8 @@ function renderQtyPanel(){
   refs.forEach((js, ref) => {
     const f = fichesCache.find(x => x.reference === ref);
     if(!f) return;
-    groups[f.type === 'enveloppe' ? 'enveloppe' : 'standard'].push({ ref, client: f.client, qty: ficheQuantity(f), js });
+    const rel = tasksCache.filter(t => t.reference === ref);
+    groups[f.type === 'enveloppe' ? 'enveloppe' : 'standard'].push({ ref, client: f.client, qty: ficheQuantity(f), js, done: rel.length > 0 && rel.every(t => t.statut === 'termine') });
   });
   const dayShort = js => DAYS.filter(d => js.has(d)).map(d => DAY_LABELS[d].slice(0,3)).join(' ');
   const block = (title, list) => {
@@ -1596,7 +1597,7 @@ function renderQtyPanel(){
     return '<h4>' + title + ' — ' + list.length + ' dossier' + (list.length > 1 ? 's' : '') + '</h4>' +
       (list.length
         ? '<table><tr><th>Dossier</th><th>Jours</th><th class="n">Quantité</th></tr>' +
-          list.map(x => '<tr><td>' + escapeHtml(x.ref + (x.client && x.client !== '(sans nom)' ? ' — ' + x.client : '')) + '</td><td>' + escapeHtml(dayShort(x.js)) + '</td><td class="n">' + (x.qty ? fmtN(x.qty) : '<i style="color:#999">non renseignée</i>') + '</td></tr>').join('') +
+          list.map(x => '<tr><td>' + (x.done ? '<span title="Dossier terminé" style="color:#16a34a; font-weight:bold;">✔</span> ' : '') + escapeHtml(x.ref + (x.client && x.client !== '(sans nom)' ? ' — ' + x.client : '')) + '</td><td>' + escapeHtml(dayShort(x.js)) + '</td><td class="n">' + (x.qty ? fmtN(x.qty) : '<i style="color:#999">non renseignée</i>') + '</td></tr>').join('') +
           '<tr class="tot"><td colspan="2">Total</td><td class="n">' + fmtN(tot) + '</td></tr></table>'
         : '<div style="color:#999; margin-bottom:8px;">Aucun dossier planifié.</div>');
   };
