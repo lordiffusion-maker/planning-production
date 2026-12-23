@@ -98,6 +98,10 @@
   .lg-hs{ font-size:10px; padding:1px 5px; border-radius:9px; border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer; white-space:nowrap; }
   .lg-hs.on{ background:#dc2626; border-color:#991b1b; color:#fff; font-weight:bold; }
   .load-gauge.hs-on .lg-track{ background:#dc2626; }
+  .hs-badge{ display:inline-block; font-size:9.5px; font-weight:bold; padding:0 5px; margin-left:4px; border-radius:8px; background:#dc2626; color:#fff; vertical-align:middle; }
+  .task-card.hs-dossier{ box-shadow:0 0 0 2px #dc2626; }
+  .hs-dos-btn{ font-size:10.5px; padding:2px 7px; border-radius:9px; border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer; white-space:nowrap; }
+  .hs-dos-btn.on{ background:#dc2626; border-color:#991b1b; color:#fff; font-weight:bold; }
   th.hs-day{ box-shadow:inset 0 -4px 0 #dc2626; }
   #hsStrip{ display:none; margin:0 0 8px; padding:8px 12px; border-radius:8px; background:#fee2e2; border:2px solid #dc2626; color:#7f1d1d; font-weight:bold; font-size:13px; }
   .leave-chip{ font-size:10px; font-weight:bold; padding:0 6px; border-radius:9px; border:1.5px solid #16a34a; background:#fff; color:#222; white-space:nowrap; line-height:1.5; }
@@ -532,7 +536,7 @@
       <span id="cloudStatusLabel" style="font-size:11.5px; color:var(--ink-soft);">Cloud : vérification…</span>
     </div>
     <table class="dossiers">
-      <thead><tr><th>Type</th><th>Référence</th><th>Client</th><th>Dépôt souhaité</th><th>Tâches (cette semaine)</th><th>Avancement</th></tr></thead>
+      <thead><tr><th>Type</th><th>Référence</th><th>Client</th><th>Dépôt souhaité</th><th>Tâches (cette semaine)</th><th>Avancement</th><th>Heures supp.</th></tr></thead>
       <tbody id="dossiersBody"><tr><td colspan="6" style="color:#999; font-style:italic;">Chargement…</td></tr></tbody>
     </table>
   </div>
@@ -1454,6 +1458,7 @@ function resetBoardFilters(){
 // ---- Charge de travail & heures supplémentaires ----
 const WORK_H_PER_PERSON = 7 - 20/60; // 7 h par personne et par jour (hors heure du midi), moins 20 min de pause = 6 h 40
 function fmtH(h){ const m = Math.round(h * 60); return Math.floor(m / 60) + 'h' + (m % 60 ? String(m % 60).padStart(2, '0') : ''); }
+let hsDossiers = {};              // { 'référence': true } dossiers sur lesquels faire des heures supp.
 let hsFlags = {};                 // { 'YYYY-MM-DD': true } jours où les heures supp. sont possibles (manuel, partagé)
 function taskPersonHours(t){
   const { debut, fin } = taskBounds(t);
@@ -1506,12 +1511,33 @@ async function toggleHs(iso){
     alert('Impossible d’enregistrer : ' + e.message);
   }
 }
+async function toggleHsDossier(ref){
+  const db = getFirebaseDb(); if(!db || !ref) return;
+  const next = !hsDossiers[ref];
+  hsDossiers[ref] = next; refreshHsViews();
+  try{
+    await db.collection(INFO_COLLECTION).doc('hsd_' + ref.replace(/[^A-Za-z0-9_-]/g, '_')).set({ actif: next, reference: ref, updatedAt: new Date().toISOString() });
+  }catch(e){
+    hsDossiers[ref] = !next; refreshHsViews();
+    alert('Impossible d’enregistrer : ' + e.message);
+  }
+}
+function refreshHsViews(){
+  try{ renderBoard(); }catch(e){}
+  try{ renderDossiers(); }catch(e){}
+  const ov = document.getElementById('dossierOverlay');
+  if(ov && ov.classList.contains('open') && window.__dossierOpenRef) openDossierModal(window.__dossierOpenRef);
+}
 function updateHsStrip(){
   const el = document.getElementById('hsStrip'); if(!el) return;
   const days = weekDates().filter(d => hsFlags[isoDate(d)]);
-  if(!days.length){ el.style.display = 'none'; el.textContent = ''; return; }
+  const dos = Object.keys(hsDossiers).filter(r => hsDossiers[r]);
+  if(!days.length && !dos.length){ el.style.display = 'none'; el.textContent = ''; return; }
   el.style.display = 'block';
-  el.innerHTML = '🔴 Heures supplémentaires possibles : ' + days.map(d => DAY_LABELS[DAYS[(d.getDay() + 6) % 7]] + ' ' + frDate(d)).join(' · ');
+  let h = '';
+  if(days.length) h += '🔴 Heures supplémentaires possibles : ' + days.map(d => DAY_LABELS[DAYS[(d.getDay() + 6) % 7]] + ' ' + frDate(d)).join(' · ');
+  if(dos.length) h += (h ? '<br>' : '') + '🔴 Dossiers prioritaires pour les heures supp. : ' + dos.map(r => escapeHtml(refWithClient(r))).join(' · ');
+  el.innerHTML = h;
 }
 
 function renderBoard(){
@@ -1609,7 +1635,7 @@ function renderBoard(){
           if(t.reference){
             const refLabel = document.createElement('span');
             refLabel.className = 'continuation-ref';
-            refLabel.textContent = refWithClient(t.reference);
+            refLabel.textContent = refWithClient(t.reference) + (hsDossiers[t.reference] ? ' 🔴HS' : '');
             item.appendChild(refLabel);
           }
 
@@ -1647,7 +1673,7 @@ function buildTaskCard(t){
   const isMultiHour = (fin - debut) > 1;
 
   const card = document.createElement('div');
-  card.className = 'task-card st-' + (t.statut || 'a_faire') + (isUrgent ? ' is-urgent' : '');
+  card.className = 'task-card st-' + (t.statut || 'a_faire') + (isUrgent ? ' is-urgent' : '') + (t.reference && hsDossiers[t.reference] ? ' hs-dossier' : '');
   card.style.borderLeftColor = typeColor;
   card.draggable = true;
   card.dataset.taskId = t.id;
@@ -1689,7 +1715,7 @@ function buildTaskCard(t){
     '<div class="type-row">' + (isUrgent ? '<span class="urgent-flag" title="Urgent">🚨</span>' : '') +
     '<span class="type-dot" style="background:' + typeColor + ';"></span>' +
     '<span class="type-name' + (t.statut === 'termine' ? ' done' : '') + '" title="' + escapeHtml(typeName) + '">' + escapeHtml(typeName) + '</span>' + noteHtml + recurHtml + durationHtml + '</div>' +
-    (t.reference ? '<div class="ref">' + escapeHtml(refWithClient(t.reference)) + '</div>' : '') +
+    (t.reference ? '<div class="ref">' + escapeHtml(refWithClient(t.reference)) + (hsDossiers[t.reference] ? '<span class="hs-badge" title="Heures supplémentaires possibles sur ce dossier">HS</span>' : '') + '</div>' : '') +
     machinesHtml +
     '<div class="meta">' + peopleHtml +
     '<span class="status-dots">' + dotsHtml + '</span>' +
@@ -1788,8 +1814,11 @@ function openDossierModal(reference){
   html += '<div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--line);"><b>Tâches planning liées :</b> ' +
     (relatedTasks.length ? relatedTasks.length + ' (' + relatedTasks.filter(t=>t.statut==='termine').length + ' terminée(s))' : 'aucune pour cette semaine') + '</div>';
 
+  window.__dossierOpenRef = f.reference;
+  html += '<div style="margin-top:10px;"><button type="button" class="hs-dos-btn' + (hsDossiers[f.reference] ? ' on' : '') + '" id="dossierHsBtn">' + (hsDossiers[f.reference] ? '🔴 Heures supp. possibles sur ce dossier (cliquer pour retirer)' : '⏱ Signaler : heures supp. possibles sur ce dossier') + '</button></div>';
   document.getElementById('dossierModalBody').innerHTML = html || '<i style="color:#999;">Aucune donnée détaillée disponible.</i>';
   const targetFile = f.type === 'enveloppe' ? 'fiche_de_travail_enveloppe.html' : 'fiche_de_travail.html';
+  { const hb = document.getElementById('dossierHsBtn'); if(hb) hb.onclick = () => toggleHsDossier(f.reference); }
   document.getElementById('dossierOpenFicheLink').href = targetFile + '?ref=' + encodeURIComponent(f.reference);
   document.getElementById('dossierOverlay').classList.add('open');
 }
@@ -1980,7 +2009,7 @@ function renderDossiers(){
     (!typeFilter || f.type === typeFilter)
   );
   if(filtered.length === 0){
-    tbody.innerHTML = '<tr><td colspan="6" style="color:#999; font-style:italic;">Aucun dossier trouvé.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="color:#999; font-style:italic;">Aucun dossier trouvé.</td></tr>';
     return;
   }
   let html = '';
@@ -1996,12 +2025,14 @@ function renderDossiers(){
       '<td class="mono">' + escapeHtml(f.depot || '—') + '</td>' +
       '<td>' + relatedTasks.length + ' (' + done + ' terminée(s))</td>' +
       '<td><div class="progress-bar"><div class="fill" style="width:' + pct + '%;"></div></div></td>' +
+      '<td><button type="button" class="hs-dos-btn' + (hsDossiers[f.reference] ? ' on' : '') + '" data-hs="' + escapeHtml(f.reference) + '" title="Indiquer qu’il faut faire des heures supplémentaires sur ce dossier">' + (hsDossiers[f.reference] ? '🔴 HS' : '⏱ HS') + '</button></td>' +
       '</tr>';
   }
   tbody.innerHTML = html;
   tbody.querySelectorAll('.dossier-row').forEach(row => {
     row.addEventListener('click', () => openDossierModal(row.dataset.ref));
   });
+  tbody.querySelectorAll('.hs-dos-btn').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); toggleHsDossier(b.dataset.hs); }));
 }
 
 // ---- task modal ----
@@ -2779,14 +2810,18 @@ function applyInfoSnapshot(snap){
   const flags = {};
   snap.forEach(doc => { if(doc.id.indexOf('hs_') === 0){ const d = doc.data() || {}; if(d.actif) flags[doc.id.slice(3)] = true; } });
   hsFlags = flags;
+  const dos = {};
+  snap.forEach(doc => { if(doc.id.indexOf('hsd_') === 0){ const d = doc.data() || {}; if(d.actif && d.reference) dos[d.reference] = true; } });
+  hsDossiers = dos;
   snap.forEach(doc => {
-    if(doc.id.indexOf('hs_') === 0) return;
+    if(doc.id.indexOf('hs_') === 0 || doc.id.indexOf('hsd_') === 0) return;
     const d = doc.data();
     if(d && d.message && d.message.trim()) infoMessages.push({ id: doc.id, ...d });
   });
   infoMessages.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   renderInfoBanner();
   try{ renderBoard(); }catch(e){}
+  try{ renderDossiers(); }catch(e){}
 }
 
 function subscribeInfoBanner(){
