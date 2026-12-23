@@ -91,6 +91,15 @@
   table.planning thead th .ddate{ font-size:11px; color:var(--ink-soft); font-family:'Courier New', monospace; }
   table.planning thead th.today-col{ background:#fdf1ef; }
   .leave-row{ display:flex; flex-wrap:wrap; gap:3px; margin-bottom:5px; min-height:2px; }
+  .load-gauge{ margin:4px 0 5px; font-weight:normal; }
+  .lg-track{ position:relative; height:9px; border-radius:6px; background:linear-gradient(90deg,#22c55e 0%,#84cc16 35%,#facc15 60%,#f97316 80%,#dc2626 100%); box-shadow:inset 0 0 0 1px rgba(0,0,0,.15); }
+  .lg-cursor{ position:absolute; top:-3px; width:5px; height:15px; margin-left:-2.5px; background:#1f2937; border:1px solid #fff; border-radius:3px; box-shadow:0 0 2px rgba(0,0,0,.5); }
+  .lg-row{ display:flex; align-items:center; justify-content:space-between; gap:4px; margin-top:3px; font-size:10.5px; color:var(--ink-soft); }
+  .lg-hs{ font-size:10px; padding:1px 5px; border-radius:9px; border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer; white-space:nowrap; }
+  .lg-hs.on{ background:#dc2626; border-color:#991b1b; color:#fff; font-weight:bold; }
+  .load-gauge.hs-on .lg-track{ background:#dc2626; }
+  th.hs-day{ box-shadow:inset 0 -4px 0 #dc2626; }
+  #hsStrip{ display:none; margin:0 0 8px; padding:8px 12px; border-radius:8px; background:#fee2e2; border:2px solid #dc2626; color:#7f1d1d; font-weight:bold; font-size:13px; }
   .leave-chip{ font-size:10px; font-weight:bold; padding:0 6px; border-radius:9px; border:1.5px solid #16a34a; background:#fff; color:#222; white-space:nowrap; line-height:1.5; }
   .leave-chip.demande{ border-style:dashed; font-style:italic; }
   .leave-chip.ferie{ background:#fde8e8; border-color:#ef4444; color:#b91c1c; }
@@ -433,6 +442,7 @@
   <!-- ================= PLANNING TAB ================= -->
   <div class="view active" id="view-planning">
 
+    <div id="hsStrip"></div>
     <div id="infoBannerList"></div>
     <div id="infoBannerEmpty" style="margin-bottom:8px;">
       <button type="button" class="ghost small" onclick="openInfoEditor()">📢 Ajouter une information importante pour l’équipe</button>
@@ -1440,6 +1450,69 @@ function resetBoardFilters(){
   renderBoard();
 }
 
+
+// ---- Charge de travail & heures supplémentaires ----
+const WORK_H_PER_PERSON = 8;      // heures de travail par personne et par jour
+let hsFlags = {};                 // { 'YYYY-MM-DD': true } jours où les heures supp. sont possibles (manuel, partagé)
+function taskPersonHours(t){
+  const { debut, fin } = taskBounds(t);
+  let h = fin - debut;
+  if(debut <= 12 && fin > 12) h -= 1;            // pause déjeuner 12h–13h
+  const n = Array.isArray(t.personneIds) ? t.personneIds.length : (t.personneId ? 1 : 0);
+  return Math.max(0, h) * Math.max(1, n);
+}
+function absentCountOn(iso){
+  if(typeof congesAbsences === 'undefined' || !congesAbsences.length) return 0;
+  const typeById = new Map(congesTypes.map(t => [t.id, t]));
+  const empById = new Map(congesEmployees.map(e => [e.id, e]));
+  const names = new Set();
+  for(const a of congesAbsences){
+    if(!a.start || !a.end || iso < a.start || iso > a.end) continue;
+    const t = typeById.get(a.typeId), e = empById.get(a.employeeId);
+    if(!t || !e || e.isAdmin) continue;
+    const tn = normCongesName(t.name);
+    if(tn === 'ferie') return personnesCache.length;       // férié : personne
+    if(/heure|hs\b/.test(tn) || tn.includes('demande')) continue;
+    const p = personnesCache.find(x => normCongesName(x.nom) === normCongesName(e.name));
+    if(p) names.add(p.id);
+  }
+  return names.size;
+}
+function dayLoad(iso, day){
+  const used = tasksCache.filter(t => t.jour === day).reduce((n, t) => n + taskPersonHours(t), 0);
+  const people = Math.max(0, personnesCache.length - absentCountOn(iso));
+  const cap = people * WORK_H_PER_PERSON;
+  return { used, cap, pct: cap > 0 ? Math.round(used / cap * 100) : (used > 0 ? 100 : 0) };
+}
+function loadGaugeHtml(iso){
+  const day = DAYS[(new Date(iso + 'T12:00:00').getDay() + 6) % 7];
+  const L = dayLoad(iso, day);
+  const on = !!hsFlags[iso];
+  const pos = Math.max(0, Math.min(100, L.pct));
+  return '<div class="load-gauge' + (on ? ' hs-on' : '') + '" title="Charge = heures planifiées (par personne) / capacité du jour (' + WORK_H_PER_PERSON + ' h × personnes présentes)">' +
+    '<div class="lg-track"><div class="lg-cursor" style="left:' + pos + '%"></div></div>' +
+    '<div class="lg-row"><span>Charge ' + L.pct + ' % · ' + L.used + ' h / ' + L.cap + ' h</span>' +
+    '<button type="button" class="lg-hs' + (on ? ' on' : '') + '" onclick="toggleHs(\'' + iso + '\')" title="Signaler que des heures supplémentaires sont possibles ce jour-là">' + (on ? '🔴 HS possibles' : '⏱ HS') + '</button></div></div>';
+}
+async function toggleHs(iso){
+  const db = getFirebaseDb(); if(!db) return;
+  const next = !hsFlags[iso];
+  hsFlags[iso] = next; renderBoard(); updateHsStrip();      // retour immédiat
+  try{
+    await db.collection(INFO_COLLECTION).doc('hs_' + iso).set({ actif: next, updatedAt: new Date().toISOString() });
+  }catch(e){
+    hsFlags[iso] = !next; renderBoard(); updateHsStrip();
+    alert('Impossible d’enregistrer : ' + e.message);
+  }
+}
+function updateHsStrip(){
+  const el = document.getElementById('hsStrip'); if(!el) return;
+  const days = weekDates().filter(d => hsFlags[isoDate(d)]);
+  if(!days.length){ el.style.display = 'none'; el.textContent = ''; return; }
+  el.style.display = 'block';
+  el.innerHTML = '🔴 Heures supplémentaires possibles : ' + days.map(d => DAY_LABELS[DAYS[(d.getDay() + 6) % 7]] + ' ' + frDate(d)).join(' · ');
+}
+
 function renderBoard(){
   const table = document.getElementById('planningTable');
   const dates = weekDates();
@@ -1464,8 +1537,8 @@ function renderBoard(){
     const dateObj = dates[i];
     const isToday = isoDate(dateObj) === today;
     const th = document.createElement('th');
-    th.className = isToday ? 'today-col' : '';
-    th.innerHTML = leaveRowHtml(isoDate(dateObj)) +
+    th.className = (isToday ? 'today-col' : '') + (hsFlags[isoDate(dateObj)] ? ' hs-day' : '');
+    th.innerHTML = leaveRowHtml(isoDate(dateObj)) + loadGaugeHtml(isoDate(dateObj)) +
       '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
       '<div><div class="dname">' + DAY_LABELS[day] + '</div><div class="ddate">' + frDate(dateObj) + '</div></div>' +
       (isToday ? '<div class="postmark">AUJOURD\'<br>HUI</div>' : '') +
@@ -1558,6 +1631,7 @@ function renderBoard(){
     tbody.appendChild(tr);
   });
   table.appendChild(tbody);
+  updateHsStrip();
   updateStats();
 }
 
@@ -2701,12 +2775,17 @@ let infoRetryTimer = null;
 
 function applyInfoSnapshot(snap){
   infoMessages = [];
+  const flags = {};
+  snap.forEach(doc => { if(doc.id.indexOf('hs_') === 0){ const d = doc.data() || {}; if(d.actif) flags[doc.id.slice(3)] = true; } });
+  hsFlags = flags;
   snap.forEach(doc => {
+    if(doc.id.indexOf('hs_') === 0) return;
     const d = doc.data();
     if(d && d.message && d.message.trim()) infoMessages.push({ id: doc.id, ...d });
   });
   infoMessages.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   renderInfoBanner();
+  try{ renderBoard(); }catch(e){}
 }
 
 function subscribeInfoBanner(){
