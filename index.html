@@ -1492,7 +1492,7 @@ function loadGaugeHtml(iso){
   const pos = Math.max(0, Math.min(100, L.pct));
   return '<div class="load-gauge' + (on ? ' hs-on' : '') + '" title="Charge = heures planifiées (par personne) / capacité du jour (6 h 40 par personne présente : 7 h moins 20 min de pause, hors heure du midi)">' +
     '<div class="lg-track"><div class="lg-cursor" style="left:' + pos + '%"></div></div>' +
-    '<div class="lg-row"><span>Charge ' + L.pct + ' % · ' + fmtH(L.used) + ' / ' + fmtH(L.cap) + '</span>' +
+    '<div class="lg-row"><span>Charge ' + fmtH(L.used) + ' / ' + fmtH(L.cap) + '</span>' +
     '<button type="button" class="lg-hs' + (on ? ' on' : '') + '" onclick="toggleHs(\'' + iso + '\')" title="Signaler que des heures supplémentaires sont possibles ce jour-là">' + (on ? '🔴 HS possibles' : '⏱ HS') + '</button></div></div>';
 }
 async function toggleHs(iso){
