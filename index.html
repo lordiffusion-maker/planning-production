@@ -108,6 +108,8 @@
   #qtyPanel td, #qtyPanel th{ padding:2px 4px; border-bottom:1px solid var(--line); text-align:left; }
   #qtyPanel td.n, #qtyPanel th.n{ text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
   #qtyPanel .tot td{ font-weight:bold; background:#f3f4f6; }
+  #qtyPanel .tot.done td{ color:#16a34a; background:#f0fdf4; }
+  #qtyPanel .tot.rest td{ color:#b91c1c; background:#fef2f2; }
   #qtyPanel .tabs{ display:flex; gap:6px; margin-bottom:8px; }
   .hs-badge{ display:inline-block; font-size:9.5px; font-weight:bold; padding:0 5px; margin-left:4px; border-radius:8px; background:#dc2626; color:#fff; vertical-align:middle; }
   .task-card.hs-dossier{ box-shadow:0 0 0 2px #dc2626; }
@@ -1574,9 +1576,13 @@ function fmtN(n){ return n.toLocaleString('fr-FR'); }
 function updateQtyChips(){
   const el = document.getElementById('qtyChips'); if(!el) return;
   const refs = new Set(); tasksCache.forEach(t => { if(t.reference) refs.add(t.reference); });
-  let env = 0, rout = 0;
-  refs.forEach(ref => { const f = fichesCache.find(x => x.reference === ref); if(!f) return; if(f.type === 'enveloppe') env += ficheQuantity(f); else rout += ficheQuantity(f); });
-  el.innerHTML = '<span class="qty-chip" title="Enveloppes de la semaine">📦 ' + fmtN(env) + '</span><span class="qty-chip" title="Routage de la semaine">📄 ' + fmtN(rout) + '</span>';
+  let env = 0, rout = 0, envF = 0, routF = 0;
+  refs.forEach(ref => {
+    const f = fichesCache.find(x => x.reference === ref); if(!f) return;
+    const q = ficheQuantity(f), rel = tasksCache.filter(t => t.reference === ref), fini = rel.length > 0 && rel.every(t => t.statut === 'termine');
+    if(f.type === 'enveloppe'){ env += q; if(fini) envF += q; } else { rout += q; if(fini) routF += q; }
+  });
+  el.innerHTML = '<span class="qty-chip" title="Enveloppes de la semaine — terminé : ' + fmtN(envF) + ' — reste à produire : ' + fmtN(env - envF) + '">📦 ' + fmtN(env) + '</span><span class="qty-chip" title="Routage de la semaine — terminé : ' + fmtN(routF) + ' — reste à produire : ' + fmtN(rout - routF) + '">📄 ' + fmtN(rout) + '</span>';
 }
 function renderQtyPanel(){
   const el = document.getElementById('qtyPanel'); if(!el) return;
@@ -1594,14 +1600,19 @@ function renderQtyPanel(){
   const block = (title, list) => {
     list.sort((a,b) => a.ref.localeCompare(b.ref, undefined, {numeric:true}));
     const tot = list.reduce((n, x) => n + x.qty, 0);
+    const fait = list.reduce((n, x) => n + (x.done ? x.qty : 0), 0);
     return '<h4>' + title + ' — ' + list.length + ' dossier' + (list.length > 1 ? 's' : '') + '</h4>' +
       (list.length
         ? '<table><tr><th>Dossier</th><th>Jours</th><th class="n">Quantité</th></tr>' +
           list.map(x => '<tr><td>' + (x.done ? '<span title="Dossier terminé" style="color:#16a34a; font-weight:bold;">✔</span> ' : '') + escapeHtml(x.ref + (x.client && x.client !== '(sans nom)' ? ' — ' + x.client : '')) + '</td><td>' + escapeHtml(dayShort(x.js)) + '</td><td class="n">' + (x.qty ? fmtN(x.qty) : '<i style="color:#999">non renseignée</i>') + '</td></tr>').join('') +
-          '<tr class="tot"><td colspan="2">Total</td><td class="n">' + fmtN(tot) + '</td></tr></table>'
+          '<tr class="tot"><td colspan="2">Total</td><td class="n">' + fmtN(tot) + '</td></tr>' +
+          '<tr class="tot done"><td colspan="2">✔ Terminé</td><td class="n">' + fmtN(fait) + '</td></tr>' +
+          '<tr class="tot rest"><td colspan="2">Reste à produire</td><td class="n">' + fmtN(tot - fait) + '</td></tr></table>'
         : '<div style="color:#999; margin-bottom:8px;">Aucun dossier planifié.</div>');
   };
-  const all = groups.enveloppe.concat(groups.standard).reduce((n, x) => n + x.qty, 0);
+  const allList = groups.enveloppe.concat(groups.standard);
+  const all = allList.reduce((n, x) => n + x.qty, 0);
+  const allDone = allList.reduce((n, x) => n + (x.done ? x.qty : 0), 0);
   el.innerHTML =
     '<div class="tabs"><select onchange="qtyScope=this.value; renderQtyPanel();">' +
       '<option value="semaine"' + (qtyScope === 'semaine' ? ' selected' : '') + '>Toute la semaine</option>' +
@@ -1609,6 +1620,8 @@ function renderQtyPanel(){
     '</select></div>' +
     block('📦 Enveloppes', groups.enveloppe) + block('📄 Routage', groups.standard) +
     '<div style="font-weight:bold;">Total général : ' + fmtN(all) + '</div>' +
+    '<div style="font-weight:bold; color:#16a34a;">✔ Terminé : ' + fmtN(allDone) + '</div>' +
+    '<div style="font-weight:bold; color:#dc2626;">Reste à produire : ' + fmtN(all - allDone) + '</div>' +
     '<div style="font-size:10.5px; color:var(--ink-soft); margin-top:4px;">Dossiers ayant au moins une tâche planifiée sur la période. Enveloppes : somme des quantités des versions ; routage : quantité totale de la fiche.</div>';
 }
 function toggleQtyPanel(e){
